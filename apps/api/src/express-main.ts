@@ -4,6 +4,7 @@ import { resolve } from 'path';
 import { config as loadEnvironment } from 'dotenv';
 import mongoose from 'mongoose';
 import { createExpressApp } from './express/app';
+import { postgresDatabase } from './express/postgres';
 
 // pnpm runs a filtered package with apps/api as its working directory, while
 // Docker runs from the repository root. Load the root development environment
@@ -21,6 +22,9 @@ async function bootstrap(): Promise<void> {
     autoIndex: process.env.NODE_ENV !== 'production',
   });
 
+  const postgresStatus = await postgresDatabase.connect();
+  console.log(`Supabase PostgreSQL: ${postgresStatus}`);
+
   const port = Number(process.env.API_PORT ?? process.env.PORT ?? 4000);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('API_PORT must be a valid TCP port.');
   const app = createExpressApp();
@@ -35,7 +39,7 @@ async function bootstrap(): Promise<void> {
         console.error('Failed to close the HTTP server cleanly.', error);
         process.exitCode = 1;
       }
-      void mongoose.disconnect().catch((disconnectError: unknown) => {
+      void Promise.all([mongoose.disconnect(), postgresDatabase.close()]).catch((disconnectError: unknown) => {
         console.error('Failed to close the MongoDB connection cleanly.', disconnectError);
         process.exitCode = 1;
       });
