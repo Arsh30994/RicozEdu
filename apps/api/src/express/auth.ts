@@ -6,7 +6,7 @@ import mongoose, { Types } from 'mongoose';
 import { z } from 'zod';
 import { AuditEvent, Membership, OAuthLoginCode, RefreshToken, Tenant, User } from './models';
 import { ApiRequest, asyncRoute, HttpError } from './http';
-import { createSupabaseUser, signInWithPassword } from './supabase-auth';
+import { createSupabaseUser, signInWithPassword, SupabaseAuthError } from './supabase-auth';
 
 export const MIN_PASSWORD_LENGTH = 8;
 const GOOGLE_OAUTH_STATE_COOKIE = 'ricozedu_google_oauth_state';
@@ -279,8 +279,12 @@ authRouter.post('/auth/login', asyncRoute(async (request, response) => {
     let authUser;
     try {
       authUser = await createSupabaseUser({ email: input.email, password: input.password, fullName: user.fullName });
-    } catch {
-      // If an identity already exists, link it only after the password grant succeeds.
+    } catch (error) {
+      // Only the explicit "email already exists" response is eligible for linking.
+      if (!(error instanceof SupabaseAuthError) || error.status !== 422
+        || !/(already registered|already exists|email.*(already|exists|registered)|user already)/i.test(error.message)) {
+        throw error;
+      }
       session = await signInWithPassword(input.email, input.password);
       authUser = session.user;
     }
@@ -289,6 +293,7 @@ authRouter.post('/auth/login', asyncRoute(async (request, response) => {
       throw new HttpError(409, 'AUTH_IDENTITY_CONFLICT', 'The Supabase identity could not be safely linked to this RicozEdu account.');
     }
     user.supabaseAuthUserId = authUser.id;
+    user.passwordHash = undefined;
     await user.save();
   }
 
