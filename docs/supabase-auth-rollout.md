@@ -38,8 +38,12 @@ The publishable key is safe for browser use when paired with appropriate RLS. Th
 5. Verify login, refresh, logout, Google OAuth, unlinked-account denial, and tenant membership authorization.
 6. Only after the Auth phase is stable should student, academic, fee, and AI domain records move from MongoDB to PostgreSQL in separate migrations.
 
+## PostgreSQL connection
+
+Set SUPABASE_DATABASE_URL on the API host using the connection string from Supabase Dashboard > Connect. Use the server-side connection string only; never put it in a NEXT_PUBLIC variable. The Express API creates a bounded pg pool and exposes its connectivity in /health. Set REQUIRE_SUPABASE_DATABASE=true in environments where PostgreSQL availability must gate readiness. The API's tenant transaction helper switches to the NOBYPASSRLS ricoz_app role and sets transaction-local tenant/user context. Its tenant argument must be a PostgreSQL UUID; the current MongoDB tenant ObjectIds are not interchangeable.
+
 ## Database rollout status
 
-The Supabase project has the RicozEdu PostgreSQL migrations 001–012 applied. The application runtime still uses MongoDB for its operational records. PostgreSQL is not yet wired as the active Express repository/data-access layer. Do not remove MongoDB or switch application writes until domain-by-domain backfills, UUID tenant mapping, RLS integration tests, and rollback procedures are complete.
+The Supabase project has the RicozEdu PostgreSQL migrations 001–012 applied. The application runtime still uses MongoDB for its operational records. The Express API now has an optional Supabase PostgreSQL connection pool and RLS-scoped transaction primitive, but the existing student/configuration routes still use MongoDB. PostgreSQL is not yet the active Express repository/data-access layer. Do not remove MongoDB or switch application writes until domain-by-domain backfills, UUID tenant mapping, RLS integration tests, and rollback procedures are complete.
 
 The deployed Supabase schema uses ricoz for RicozEdu domain tables. Keep API exposure restricted; browser clients should not query this schema directly. All domain access must pass through the API and tenant-scoped transactions.
