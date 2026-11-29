@@ -64,7 +64,13 @@ export default function LoginPage() {
 
     // Supabase OAuth returns to this page with a PKCE code. The SDK exchanges
     // it and persists the resulting session before this effect reads it.
-    const supabase = getSupabaseBrowserClient();
+    let supabase;
+    try {
+      supabase = getSupabaseBrowserClient();
+    } catch (configurationError) {
+      setError(readableAuthenticationError(configurationError));
+      return;
+    }
     void supabase.auth.getSession().then(async ({ data, error: sessionError }) => {
       if (sessionError) throw sessionError;
       const session = data.session;
