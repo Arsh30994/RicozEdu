@@ -1,3 +1,5 @@
+import { getSupabaseBrowserClient } from './supabase';
+
 export function apiBase(): string {
   return process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
 }
@@ -59,13 +61,31 @@ export function saveSession(s: Session) {
 
 export function clearSession() {
   sessionStorage.removeItem(SESSION_KEY);
+  try { void getSupabaseBrowserClient().auth.signOut(); } catch { /* Supabase may be unconfigured on a public page. */ }
+}
+
+async function resolveSession(): Promise<Session | null> {
+  const stored = loadSession();
+  if (typeof window === 'undefined') return stored;
+  const { data, error } = await getSupabaseBrowserClient().auth.getSession();
+  if (error) throw error;
+  if (!data.session) return stored;
+  const session: Session = {
+    accessToken: data.session.access_token,
+    refreshToken: data.session.refresh_token,
+    tenantId: stored?.tenantId ?? '',
+    email: data.session.user.email ?? stored?.email ?? '',
+    role: stored?.role ?? 'teacher',
+  };
+  saveSession(session);
+  return session;
 }
 
 export async function api<T>(
   path: string,
   opts: RequestInit & { session?: Session | null; idempotencyKey?: string } = {},
 ): Promise<T> {
-  const session = opts.session === undefined ? loadSession() : opts.session;
+  const session = opts.session === undefined ? await resolveSession() : opts.session;
   const isFormData = typeof FormData !== 'undefined' && opts.body instanceof FormData;
   const method = (opts.method ?? 'GET').toUpperCase();
   const headers: Record<string, string> = {
@@ -100,7 +120,7 @@ export async function* apiStream(
   body: unknown,
   signal?: AbortSignal,
 ): AsyncGenerator<StreamEvent> {
-  const session = loadSession();
+  const session = await resolveSession();
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     Accept: 'text/event-stream',
