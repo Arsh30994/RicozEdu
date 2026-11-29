@@ -69,7 +69,10 @@ async function resolveSession(): Promise<Session | null> {
   if (typeof window === 'undefined') return stored;
   const { data, error } = await getSupabaseBrowserClient().auth.getSession();
   if (error) throw error;
-  if (!data.session) return stored;
+  if (!data.session) {
+    if (stored) sessionStorage.removeItem(SESSION_KEY);
+    return null;
+  }
   const session: Session = {
     accessToken: data.session.access_token,
     refreshToken: data.session.refresh_token,
