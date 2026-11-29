@@ -57,7 +57,77 @@ export function saveSession(s: Session) {
   localStorage.setItem(ROLE_KEY, s.role);
 }
 
+let refreshInFlight: Promise<Session | null> | null = null;
+
+async function performSessionRefresh(session: Session): Promise<Session | null> {
+  if (!session.refreshToken) return null;
+  try {
+    const response = await fetch(`${apiBase()}/v1/auth/refresh`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refreshToken: session.refreshToken }),
+    });
+    if (!response.ok) return null;
+    const tokens = await response.json() as {
+      accessToken?: string;
+      refreshToken?: string;
+    };
+    if (!tokens.accessToken || !tokens.refreshToken) return null;
+    const updated = {
+      ...session,
+      accessToken: tokens.accessToken,
+      refreshToken: tokens.refreshToken,
+    };
+    saveSession(updated);
+    return updated;
+  } catch {
+    return null;
+  }
+}
+
+function refreshSession(session: Session): Promise<Session | null> {
+  const latest = loadSession();
+  if (latest && latest.accessToken !== session.accessToken && latest.refreshToken !== session.refreshToken) {
+    return Promise.resolve(latest);
+  }
+  if (!refreshInFlight) {
+    refreshInFlight = performSessionRefresh(session).finally(() => {
+      refreshInFlight = null;
+    });
+  }
+  return refreshInFlight;
+}
+
+async function fetchWithSession(
+  url: string,
+  init: RequestInit,
+  session: Session | null,
+): Promise<Response> {
+  let response = await fetch(url, init);
+  if (response.status !== 401 || !session?.refreshToken || url.endsWith('/v1/auth/refresh')) {
+    return response;
+  }
+
+  const refreshed = await refreshSession(session);
+  if (!refreshed) {
+    clearSession();
+    return response;
+  }
+
+  const headers = new Headers(init.headers);
+  headers.set('Authorization', `Bearer ${refreshed.accessToken}`);
+  return fetch(url, { ...init, headers });
+}
+
 export function clearSession() {
+  const session = loadSession();
+  if (session?.accessToken) {
+    void fetch(`${apiBase()}/v1/auth/logout`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${session.accessToken}` },
+      keepalive: true,
+    }).catch(() => undefined);
+  }
   sessionStorage.removeItem(SESSION_KEY);
 }
 
@@ -81,8 +151,8 @@ export async function api<T>(
   if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
     headers['Idempotency-Key'] = opts.idempotencyKey ?? headers['Idempotency-Key'] ?? createIdempotencyKey();
   }
-  const { idempotencyKey: _idempotencyKey, ...requestOptions } = opts;
-  const res = await fetch(`${apiBase()}${path}`, { ...requestOptions, method, headers });
+  const { idempotencyKey: _idempotencyKey, session: _session, ...requestOptions } = opts;
+  const res = await fetchWithSession(`${apiBase()}${path}`, { ...requestOptions, method, headers }, session);
   if (res.status === 204) {
     return undefined as T;
   }
@@ -109,12 +179,12 @@ export async function* apiStream(
   if (session?.accessToken) headers.Authorization = `Bearer ${session.accessToken}`;
   if (session?.tenantId) headers['X-Tenant-Id'] = session.tenantId;
 
-  const res = await fetch(`${apiBase()}${path}`, {
+  const res = await fetchWithSession(`${apiBase()}${path}`, {
     method: 'POST',
     headers,
     body: JSON.stringify(body),
     signal,
-  });
+  }, session);
   if (!res.ok || !res.body) {
     const failure = await res.json().catch(() => ({}));
     throw new Error(failure?.message ?? `Request failed (${res.status})`);

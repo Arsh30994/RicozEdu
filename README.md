@@ -2,7 +2,17 @@
 
 **RicozEdu** is a multi-tenant education operating system for institutions, administrators, faculty, and learners. It combines an administration console, secure workspace-based access, student lifecycle management, curriculum and degree-progress foundations, and an AI learning workspace for grounded study support.
 
-> **Project status:** The default local runtime is the Express + MongoDB service, which powers authentication, workspace access, student operations, institution configuration, access control, privacy records, and CSV import/export. The original NestJS + PostgreSQL/Redis service remains in the repository as the **legacy academic and AI runtime** while those domains are migrated.
+> **Project status:** The active API is Express + MongoDB, with Supabase Auth as the credential/token provider. The Supabase PostgreSQL schema is provisioned as the phased destination; MongoDB remains the operational source of truth until each domain passes tenant-scoped backfill and cutover checks. The original NestJS + PostgreSQL/Redis service remains a legacy academic and AI runtime and is not mounted by the active Express API.
+
+## Unified platform direction
+
+RicozEdu combines institutional administration, school and higher-education academics, learning delivery, source-grounded AI, finance and standards-based integrations around one tenant, identity and permission model. The product adopts architectural lessons from OpenEduCat, Classivo, Moodle, DeepTutor, RAG AI Tutor and 1EdTech without copying their separate stacks or user interfaces.
+
+- `GET /v1/platform/capabilities` exposes the tenant-specific module manifest and permission-aware access.
+- `GET /v1/platform/integrations` exposes safe integration readiness metadata to institution owners and admins.
+- The phased MongoDB-to-Supabase migration uses durable source-ID mappings and per-tenant release gates. Migration control tables are private to the migrator role.
+
+See [Unified Platform Architecture](docs/product/unified-platform-architecture.md), [API Contract](docs/api/unified-platform-endpoints.md), [Interoperability Strategy](docs/integrations/education-interoperability.md), and [Phased Data Migration](docs/database/phased-mongodb-to-supabase-migration.md).
 
 ## What RicozEdu does
 
@@ -22,7 +32,7 @@ The Next.js console provides a modern, responsive workspace for education admini
 The active Express API uses MongoDB and provides these working vertical slices:
 
 - Secure tenant/workspace bootstrap with a one-time bootstrap token
-- Password login, short-lived JWT access tokens, rotating refresh tokens, and logout
+- Supabase Auth-backed password login and verified identity linking, with tenant membership and application authorization still enforced by RicozEdu
 - Active membership lookup and workspace selection through `X-Tenant-Id`
 - Tenant-local role-aware access for `owner`, `admin`, `faculty`, `finance`, `guardian`, and `student`, with additive permissions
 - Tenant-scoped student list, search, detail, creation, dashboard summary, and lifecycle status transitions

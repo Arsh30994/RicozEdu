@@ -6,7 +6,7 @@ import mongoose, { Types } from 'mongoose';
 import { z } from 'zod';
 import { AuditEvent, Membership, OAuthLoginCode, RefreshToken, Tenant, User } from './models';
 import { ApiRequest, asyncRoute, HttpError } from './http';
-import { createSupabaseUser, signInWithPassword } from './supabase-auth';
+import { createSupabaseUser, refreshSupabaseSession, signInWithPassword, signOutSupabaseSession, SupabaseAuthError } from './supabase-auth';
 
 export const MIN_PASSWORD_LENGTH = 8;
 const GOOGLE_OAUTH_STATE_COOKIE = 'ricozedu_google_oauth_state';
@@ -276,11 +276,19 @@ authRouter.post('/auth/login', asyncRoute(async (request, response) => {
     }
     if (!validPassword) throw new HttpError(401, 'INVALID_CREDENTIALS', 'Invalid email or password.');
 
-    let authUser;
+    let authUser: Awaited<ReturnType<typeof createSupabaseUser>>;
     try {
       authUser = await createSupabaseUser({ email: input.email, password: input.password, fullName: user.fullName });
-    } catch {
-      // If an identity already exists, link it only after the password grant succeeds.
+    } catch (error) {
+      // Recover only from a duplicate identity. Provider outages and other errors
+      // must not be treated as an account-linking signal.
+      if (
+        !(error instanceof SupabaseAuthError)
+        || error.status !== 422
+        || !/(already registered|already exists|email.*(already|exists|registered)|user already)/i.test(error.message)
+      ) {
+        throw error;
+      }
       session = await signInWithPassword(input.email, input.password);
       authUser = session.user;
     }
@@ -414,33 +422,37 @@ authRouter.post('/auth/google/exchange', asyncRoute(async (request, response) =>
 
 authRouter.post('/auth/refresh', asyncRoute(async (request, response) => {
   const { refreshToken } = refreshSchema.parse(request.body);
-  const tokenHash = hashToken(refreshToken);
-  const now = new Date();
-  const prior = await RefreshToken.findOneAndUpdate(
-    { tokenHash, revokedAt: null, expiresAt: { $gt: now } },
-    { $set: { revokedAt: now } },
-    { new: false },
-  );
-  if (!prior) {
-    const found = await RefreshToken.findOne({ tokenHash });
-    if (found?.revokedAt) {
-      await RefreshToken.updateMany({ familyId: found.familyId, revokedAt: null }, { $set: { revokedAt: now } });
-      await User.updateOne({ _id: found.userId }, { $inc: { authorizationVersion: 1 } });
-      throw new HttpError(401, 'REFRESH_REUSE', 'Refresh token reuse detected; the session has been revoked.');
-    }
-    throw new HttpError(401, 'INVALID_REFRESH', 'Invalid or expired refresh token.');
+  requireDatabaseConnection();
+  const session = await refreshSupabaseSession(refreshToken);
+  const user = await User.findOne({
+    supabaseAuthUserId: session.user.id,
+    status: 'active',
+  }).select('_id email fullName');
+  if (!user) {
+    throw new HttpError(401, 'ACCOUNT_NOT_LINKED', 'This Supabase session is not linked to an active RicozEdu account.');
   }
-  const user = await User.findOne({ _id: prior.userId, status: 'active' });
-  if (!user) throw new HttpError(401, 'INVALID_REFRESH', 'Invalid or expired refresh token.');
-  response.json(await issueTokenPair(user._id, user.authorizationVersion, prior.familyId));
+
+  await AuditEvent.create({
+    actorUserId: user._id,
+    action: 'auth.supabase_refresh',
+    resourceType: 'user',
+    resourceId: user._id.toString(),
+    correlationId: (request as ApiRequest).correlationId,
+    metadata: { provider: 'supabase' },
+  });
+  response.json({
+    accessToken: session.access_token,
+    refreshToken: session.refresh_token,
+    expiresIn: session.expires_in,
+    tokenType: session.token_type,
+    user: { id: user._id.toString(), email: user.email, name: user.fullName },
+  });
 }));
 
 authRouter.post('/auth/logout', asyncRoute(async (request, response) => {
-  const { refreshToken } = refreshSchema.parse(request.body);
-  await RefreshToken.updateOne(
-    { tokenHash: hashToken(refreshToken), revokedAt: null },
-    { $set: { revokedAt: new Date() } },
-  );
+  const authorization = request.header('authorization');
+  const match = authorization?.match(/^Bearer ([^\\s]+)$/i);
+  if (match) await signOutSupabaseSession(match[1]);
   response.status(204).end();
 }));
 
