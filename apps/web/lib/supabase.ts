@@ -83,12 +83,12 @@ async function currentSession(): Promise<SupabaseSession | null> {
   }
 }
 
-async function setSession(tokens: { access_token: string; refresh_token: string }) {
+async function setSession(tokens: { access_token: string; refresh_token: string; expires_in?: number }) {
   const user = await authRequest<SupabaseUser>('user', undefined, tokens.access_token);
   const session = storeSession({
     ...tokens,
     token_type: 'bearer',
-    expires_in: 3600,
+    expires_in: tokens.expires_in ?? 3600,
     user,
   });
   return { data: { session }, error: null };
