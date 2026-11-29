@@ -61,7 +61,7 @@ export function saveSession(s: Session) {
 
 export function clearSession() {
   sessionStorage.removeItem(SESSION_KEY);
-  try { void getSupabaseBrowserClient().auth.signOut(); } catch { /* Supabase may be unconfigured on a public page. */ }
+  try { void getSupabaseBrowserClient().auth.signOut().catch(() => undefined); } catch { /* Supabase may be unconfigured on a public page. */ }
 }
 
 async function resolveSession(): Promise<Session | null> {
