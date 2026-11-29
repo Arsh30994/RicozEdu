@@ -20,7 +20,7 @@ const userSchema = new Schema(
     // treats an explicit null as an indexed value, which would otherwise allow
     // only one password-only user in the collection.
     googleSubject: { type: String, trim: true, select: false },
-    passwordHash: { type: String, required: true, select: false },
+    passwordHash: { type: String, required: false, select: false },
     status: { type: String, enum: ['active', 'disabled'], default: 'active', required: true },
     authorizationVersion: { type: Number, default: 0, required: true },
     supabaseAuthUserId: { type: String, trim: true },
