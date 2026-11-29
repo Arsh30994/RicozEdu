@@ -57,6 +57,18 @@ export function errorHandler(
     code = error.code;
     message = error.message;
     details = error.details;
+  } else if (
+    error instanceof Error
+    && error.name === 'SupabaseAuthError'
+    && typeof error === 'object'
+    && error !== null
+    && 'status' in error
+    && 'code' in error
+  ) {
+    const providerStatus = Number((error as Error & { status: number }).status);
+    status = providerStatus >= 400 && providerStatus < 500 ? providerStatus : 503;
+    code = String((error as Error & { code: string }).code);
+    message = status >= 500 ? 'Authentication provider is temporarily unavailable.' : error.message;
   } else if (typeof error === 'object' && error !== null && 'issues' in error && Array.isArray(error.issues)) {
     status = 400;
     code = 'VALIDATION_ERROR';

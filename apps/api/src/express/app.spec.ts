@@ -11,7 +11,13 @@ describe('Express API base behavior', () => {
     const response = await request(createExpressApp()).get('/health');
 
     expect(response.status).toBe(503);
-    expect(response.body).toEqual({ status: 'unavailable', database: 'disconnected' });
+    expect(response.body).toEqual({ status: 'unavailable', database: 'disconnected', supabasePostgres: 'not_configured' });
+  });
+
+  it('protects the unified platform manifest behind authentication', async () => {
+    const response = await request(createExpressApp()).get('/v1/platform/capabilities');
+    expect(response.status).toBe(401);
+    expect(response.body.code).toBe('UNAUTHENTICATED');
   });
 
   it('returns a validation error for malformed login input without querying MongoDB', async () => {

@@ -13,7 +13,8 @@
     "test:e2e": "jest --config ./test/jest-e2e.json --runInBand",
     "migrate": "ts-node -r dotenv/config src/migrate.ts up",
     "migrate:down": "ts-node -r dotenv/config src/migrate.ts down",
-    "lint": "echo ok"
+    "lint": "echo ok",
+    "migrate:legacy:preflight": "ts-node -r dotenv/config src/migrate-legacy-preflight.ts"
   },
   "dependencies": {
     "@nestjs/common": "^10.4.15",

@@ -23,7 +23,7 @@ const userSchema = new Schema(
     passwordHash: { type: String, required: true, select: false },
     status: { type: String, enum: ['active', 'disabled'], default: 'active', required: true },
     authorizationVersion: { type: Number, default: 0, required: true },
-    supabaseAuthUserId: { type: String, trim: true, immutable: true },
+    supabaseAuthUserId: { type: String, trim: true },
   },
   { timestamps: true },
 );
@@ -280,6 +280,7 @@ export interface AuthContext {
 
 export interface TenantContext {
   tenantId: Types.ObjectId;
+  institutionType: 'school' | 'higher_ed';
   membershipId: Types.ObjectId;
   role: ApiRole;
   permissions: string[];

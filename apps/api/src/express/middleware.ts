@@ -2,6 +2,7 @@ import { type RequestHandler } from 'express';
 import { isValidObjectId, Types } from 'mongoose';
 import { Membership, Tenant, User, type ApiRole } from './models';
 import { ApiRequest, asyncRoute, HttpError } from './http';
+import { SupabaseAuthError } from './supabase-auth';
 import { getSupabaseUser } from './supabase-auth';
 
 export const authenticate: RequestHandler = asyncRoute(async (request, _response, next) => {
@@ -10,8 +11,18 @@ export const authenticate: RequestHandler = asyncRoute(async (request, _response
   if (!match) throw new HttpError(401, 'UNAUTHENTICATED', 'A valid Supabase access token is required.');
 
   let identity;
-  try { identity = await getSupabaseUser(match[1]); }
-  catch { throw new HttpError(401, 'INVALID_TOKEN', 'The Supabase access token is invalid or expired.'); }
+  try {
+    identity = await getSupabaseUser(match[1]);
+  } catch (error) {
+    if (error instanceof SupabaseAuthError && (error.status >= 500 || error.status === 429)) {
+      throw new HttpError(
+        error.status === 429 ? 429 : 503,
+        'AUTH_PROVIDER_UNAVAILABLE',
+        'Authentication provider is temporarily unavailable. Try again shortly.',
+      );
+    }
+    throw new HttpError(401, 'INVALID_TOKEN', 'The Supabase access token is invalid or expired.');
+  }
   const email = identity.email?.trim().toLowerCase();
   if (!email || (!identity.email_confirmed_at && !identity.confirmed_at)) {
     throw new HttpError(401, 'UNVERIFIED_IDENTITY', 'A verified email identity is required.');
@@ -44,12 +55,13 @@ export const requireTenant: RequestHandler = asyncRoute(async (request, _respons
   if (!apiRequest.auth) throw new HttpError(401, 'UNAUTHENTICATED', 'Authentication is required.');
 
   const [tenant, membership] = await Promise.all([
-    Tenant.findOne({ _id: tenantId, status: 'active' }).select('_id'),
+    Tenant.findOne({ _id: tenantId, status: 'active' }).select('_id institutionType'),
     Membership.findOne({ tenantId, userId: apiRequest.auth.userId, status: 'active' }).select('_id role permissions'),
   ]);
   if (!tenant || !membership) throw new HttpError(403, 'TENANT_FORBIDDEN', 'You do not have access to this workspace.');
   apiRequest.tenant = {
     tenantId: tenant._id,
+    institutionType: tenant.institutionType,
     membershipId: membership._id,
     role: membership.role,
     permissions: membership.permissions ?? [],
@@ -59,11 +71,11 @@ export const requireTenant: RequestHandler = asyncRoute(async (request, _respons
 
 export const rolePermissions: Record<ApiRole, readonly string[]> = {
   owner: ['*'],
-  admin: ['institution.manage', 'access.read', 'access.manage', 'students.read', 'students.write', 'academics.manage', 'imports.manage', 'privacy.manage', 'audit.read'],
-  faculty: ['students.read', 'students.write', 'academics.manage'],
+  admin: ['institution.manage', 'access.read', 'access.manage', 'students.read', 'students.write', 'academics.manage', 'imports.manage', 'privacy.manage', 'audit.read', 'ai.use', 'ai.document.manage', 'ai.study.use'],
+  faculty: ['students.read', 'students.write', 'academics.manage', 'ai.use', 'ai.study.use'],
   finance: ['students.read', 'finance.read', 'finance.write'],
   guardian: ['students.read.self'],
-  student: ['students.read.self'],
+  student: ['students.read.self', 'ai.use', 'ai.study.use'],
 };
 
 export function hasPermission(role: ApiRole, granted: string[], permission: string): boolean {

@@ -11,6 +11,8 @@ import { correlationId, errorHandler, HttpError } from './http';
 import { authenticate, requireTenant } from './middleware';
 import { privacyRouter } from './privacy';
 import { studentsRouter } from './students';
+import { platformRouter } from './platform';
+import { postgresDatabase } from './postgres';
 
 export function createExpressApp(): Express {
   const app = express();
@@ -33,11 +35,15 @@ export function createExpressApp(): Express {
   app.use('/v1/auth/login', rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: 'draft-8', legacyHeaders: false }));
   app.use('/v1/tenants', rateLimit({ windowMs: 60 * 60 * 1000, limit: 3, standardHeaders: 'draft-8', legacyHeaders: false }));
 
-  app.get('/health', (_request, response) => {
-    const ready = mongoose.connection.readyState === 1;
+  app.get('/health', async (_request, response) => {
+    const mongo = mongoose.connection.readyState === 1 ? 'connected' : 'disconnected';
+    const postgres = await postgresDatabase.health();
+    const postgresRequired = process.env.REQUIRE_SUPABASE_DATABASE === 'true';
+    const ready = mongo === 'connected' && (!postgresRequired || postgres === 'connected');
     response.status(ready ? 200 : 503).json({
       status: ready ? 'ok' : 'unavailable',
-      database: ready ? 'connected' : 'disconnected',
+      database: mongo,
+      supabasePostgres: postgres,
     });
   });
   app.use('/v1/me', authenticate);
@@ -48,6 +54,7 @@ export function createExpressApp(): Express {
   app.use('/v1', authenticate, accessRouter);
   app.use('/v1', authenticate, privacyRouter);
   app.use('/v1', authenticate, importsRouter);
+  app.use('/v1', authenticate, platformRouter);
   app.use((_request, response) => {
     response.status(404).json({ message: 'Route not found.', code: 'NOT_FOUND' });
   });
