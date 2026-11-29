@@ -6,7 +6,7 @@ export class PostgresDatabase {
   private pool: Pool | null = null;
 
   private connectionString(): string | undefined {
-    return process.env.SUPABASE_DATABASE_URL?.trim() || process.env.DATABASE_URL?.trim() || undefined;
+    return process.env.SUPABASE_DATABASE_URL?.trim() || undefined;
   }
 
   async connect(): Promise<PostgresHealth> {
