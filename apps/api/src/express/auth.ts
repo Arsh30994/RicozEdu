@@ -6,6 +6,7 @@ import mongoose, { Types } from 'mongoose';
 import { z } from 'zod';
 import { AuditEvent, Membership, OAuthLoginCode, RefreshToken, Tenant, User } from './models';
 import { ApiRequest, asyncRoute, HttpError } from './http';
+import { createSupabaseUser, signInWithPassword } from './supabase-auth';
 
 export const MIN_PASSWORD_LENGTH = 8;
 const GOOGLE_OAUTH_STATE_COOKIE = 'ricozedu_google_oauth_state';
@@ -256,28 +257,49 @@ authRouter.post('/tenants', asyncRoute(async (request, response) => {
 authRouter.post('/auth/login', asyncRoute(async (request, response) => {
   const input = loginSchema.parse(request.body);
   requireDatabaseConnection();
-  const user = await User.findOne({ email: input.email }).select('+passwordHash');
-  let validPassword = false;
-  if (user?.passwordHash) {
-    try {
-      validPassword = await argon2.verify(user.passwordHash, input.password);
-    } catch {
-      validPassword = false;
-    }
-  }
-  if (!user || user.status !== 'active' || !validPassword) {
+  const user = await User.findOne({ email: input.email }).select('+passwordHash +supabaseAuthUserId');
+  if (!user || user.status !== 'active') {
     throw new HttpError(401, 'INVALID_CREDENTIALS', 'Invalid email or password.');
   }
-  const tokens = await issueTokenPair(user._id, user.authorizationVersion);
+
+  let session;
+  if (user.supabaseAuthUserId) {
+    session = await signInWithPassword(input.email, input.password);
+    if (session.user.id !== user.supabaseAuthUserId) {
+      throw new HttpError(401, 'AUTH_IDENTITY_MISMATCH', 'This sign-in identity is not linked to the RicozEdu account.');
+    }
+  } else {
+    let validPassword = false;
+    if (user.passwordHash) {
+      try { validPassword = await argon2.verify(user.passwordHash, input.password); }
+      catch { validPassword = false; }
+    }
+    if (!validPassword) throw new HttpError(401, 'INVALID_CREDENTIALS', 'Invalid email or password.');
+
+    let authUser;
+    try {
+      authUser = await createSupabaseUser({ email: input.email, password: input.password, fullName: user.fullName });
+    } catch {
+      // If an identity already exists, link it only after the password grant succeeds.
+      session = await signInWithPassword(input.email, input.password);
+      authUser = session.user;
+    }
+    if (!session) session = await signInWithPassword(input.email, input.password);
+    if (authUser.id !== session.user.id) {
+      throw new HttpError(409, 'AUTH_IDENTITY_CONFLICT', 'The Supabase identity could not be safely linked to this RicozEdu account.');
+    }
+    user.supabaseAuthUserId = authUser.id;
+    await user.save();
+  }
+
   await AuditEvent.create({
-    actorUserId: user._id,
-    action: 'auth.login',
-    resourceType: 'user',
-    resourceId: user._id.toString(),
-    correlationId: (request as ApiRequest).correlationId,
+    actorUserId: user._id, action: 'auth.supabase_login', resourceType: 'user',
+    resourceId: user._id.toString(), correlationId: (request as ApiRequest).correlationId,
+    metadata: { provider: 'supabase' },
   });
   response.json({
-    ...tokens,
+    accessToken: session.access_token, refreshToken: session.refresh_token,
+    expiresIn: session.expires_in, tokenType: session.token_type,
     user: { id: user._id.toString(), email: user.email, name: user.fullName },
   });
 }));
