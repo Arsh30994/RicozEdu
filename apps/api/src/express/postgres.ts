@@ -17,10 +17,14 @@ export class PostgresDatabase {
       }
       return 'not_configured';
     }
+    const poolMax = Number(process.env.SUPABASE_DB_POOL_MAX ?? 8);
+    if (!Number.isInteger(poolMax) || poolMax < 1 || poolMax > 30) {
+      throw new Error('SUPABASE_DB_POOL_MAX must be an integer between 1 and 30.');
+    }
     if (!this.pool) {
       this.pool = new Pool({
         connectionString,
-        max: Number(process.env.SUPABASE_DB_POOL_MAX ?? 8),
+        max: poolMax,
         idleTimeoutMillis: 30000,
         connectionTimeoutMillis: 10000,
         application_name: 'ricozedu-api',
@@ -51,6 +55,9 @@ export class PostgresDatabase {
   ): Promise<T> {
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(tenantUuid)) {
       throw new Error('A PostgreSQL tenant UUID is required; do not pass a MongoDB ObjectId.');
+    }
+    if (userUuid && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(userUuid)) {
+      throw new Error('A PostgreSQL user UUID is required; do not pass a MongoDB ObjectId.');
     }
     if (!this.pool) throw new Error('Supabase PostgreSQL is not connected.');
     const client = await this.pool.connect();
