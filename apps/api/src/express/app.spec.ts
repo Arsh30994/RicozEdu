@@ -11,7 +11,7 @@ describe('Express API base behavior', () => {
     const response = await request(createExpressApp()).get('/health');
 
     expect(response.status).toBe(503);
-    expect(response.body).toEqual({ status: 'unavailable', database: 'disconnected' });
+    expect(response.body).toEqual({ status: 'unavailable', database: 'disconnected', supabasePostgres: 'not_configured' });
   });
 
   it('returns a validation error for malformed login input without querying MongoDB', async () => {
