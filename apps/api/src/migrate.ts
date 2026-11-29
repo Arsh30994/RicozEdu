@@ -94,7 +94,7 @@ async function migrateDown(pool: Pool) {
 
 async function main() {
   const direction = (process.argv[2] as Direction) || 'up';
-  const url = process.env.DATABASE_MIGRATE_URL;
+  const url = process.env.SUPABASE_DATABASE_MIGRATE_URL || process.env.DATABASE_MIGRATE_URL;
   if (!url) throw new Error('DATABASE_MIGRATE_URL is required');
 
   const pool = new Pool({ connectionString: url });
