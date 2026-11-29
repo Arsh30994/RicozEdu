@@ -1,37 +1,37 @@
 import { type RequestHandler } from 'express';
-import jwt from 'jsonwebtoken';
 import { isValidObjectId, Types } from 'mongoose';
 import { Membership, Tenant, User, type ApiRole } from './models';
 import { ApiRequest, asyncRoute, HttpError } from './http';
-import { accessSecret } from './auth';
+import { getSupabaseUser } from './supabase-auth';
 
 export const authenticate: RequestHandler = asyncRoute(async (request, _response, next) => {
   const authorization = request.header('authorization');
-  const match = authorization?.match(/^Bearer ([^\s]+)$/i);
-  if (!match) throw new HttpError(401, 'UNAUTHENTICATED', 'Authentication is required.');
+  const match = authorization?.match(/^Bearer ([^\\s]+)$/i);
+  if (!match) throw new HttpError(401, 'UNAUTHENTICATED', 'A valid Supabase access token is required.');
 
-  let claims: jwt.JwtPayload;
-  try {
-    const decoded = jwt.verify(match[1], accessSecret());
-    if (typeof decoded === 'string' || typeof decoded.sub !== 'string'
-      || typeof decoded.av !== 'number' || typeof decoded.sid !== 'string') {
-      throw new Error('Invalid claims');
-    }
-    claims = decoded;
-  } catch {
-    throw new HttpError(401, 'INVALID_TOKEN', 'Invalid or expired access token.');
+  let identity;
+  try { identity = await getSupabaseUser(match[1]); }
+  catch { throw new HttpError(401, 'INVALID_TOKEN', 'The Supabase access token is invalid or expired.'); }
+  const email = identity.email?.trim().toLowerCase();
+  if (!email || (!identity.email_confirmed_at && !identity.confirmed_at)) {
+    throw new HttpError(401, 'UNVERIFIED_IDENTITY', 'A verified email identity is required.');
   }
 
-  if (!isValidObjectId(claims.sub)) throw new HttpError(401, 'INVALID_TOKEN', 'Invalid or expired access token.');
-  const user = await User.findById(claims.sub).select('email status authorizationVersion');
-  if (!user || user.status !== 'active' || user.authorizationVersion !== claims.av) {
-    throw new HttpError(401, 'INVALID_TOKEN', 'Invalid or expired access token.');
+  const user = await User.findOne({ $or: [{ supabaseAuthUserId: identity.id }, { email }] })
+    .select('email status authorizationVersion supabaseAuthUserId');
+  if (!user || user.status !== 'active') {
+    throw new HttpError(403, 'ACCOUNT_NOT_LINKED', 'This Supabase account is not linked to an active RicozEdu account.');
+  }
+  if (user.supabaseAuthUserId && user.supabaseAuthUserId !== identity.id) {
+    throw new HttpError(403, 'AUTH_IDENTITY_MISMATCH', 'This Supabase identity is not linked to the RicozEdu account.');
+  }
+  if (!user.supabaseAuthUserId) {
+    user.supabaseAuthUserId = identity.id;
+    await user.save();
   }
   (request as ApiRequest).auth = {
-    userId: user._id,
-    email: user.email,
-    authorizationVersion: user.authorizationVersion,
-    sessionId: claims.sid,
+    userId: user._id, email: user.email,
+    authorizationVersion: user.authorizationVersion, sessionId: identity.id,
   };
   next();
 });
