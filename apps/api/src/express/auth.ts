@@ -282,7 +282,7 @@ authRouter.post('/auth/login', asyncRoute(async (request, response) => {
     } catch (error) {
       // Only the explicit "email already exists" response is eligible for linking.
       if (!(error instanceof SupabaseAuthError) || error.status !== 422
-        || !/email.*(already|exists|registered)/i.test(error.message)) {
+        || !/(already registered|already exists|email.*(already|exists|registered)|user already)/i.test(error.message)) {
         throw error;
       }
       session = await signInWithPassword(input.email, input.password);
@@ -293,6 +293,7 @@ authRouter.post('/auth/login', asyncRoute(async (request, response) => {
       throw new HttpError(409, 'AUTH_IDENTITY_CONFLICT', 'The Supabase identity could not be safely linked to this RicozEdu account.');
     }
     user.supabaseAuthUserId = authUser.id;
+    user.passwordHash = undefined;
     await user.save();
   }
 
