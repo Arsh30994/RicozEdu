@@ -30,11 +30,12 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const handledSession = useRef(false);
 
-  async function completeLogin(accessToken: string, refreshToken: string, fallbackEmail: string) {
+  async function completeLogin(accessToken: string, refreshToken: string, fallbackEmail: string, expiresIn = 3600) {
     const supabase = getSupabaseBrowserClient();
     const { error: sessionError } = await supabase.auth.setSession({
       access_token: accessToken,
       refresh_token: refreshToken,
+      expires_in: expiresIn,
     });
     if (sessionError) throw sessionError;
 
@@ -78,7 +79,7 @@ export default function LoginPage() {
       handledSession.current = true;
       setLoading(true);
       try {
-        await completeLogin(session.access_token, session.refresh_token, session.user.email ?? saved ?? '');
+        await completeLogin(session.access_token, session.refresh_token, session.user.email ?? saved ?? '', session.expires_in);
       } catch (loginError) {
         setError(readableAuthenticationError(loginError));
       } finally {
@@ -99,7 +100,7 @@ export default function LoginPage() {
         body: JSON.stringify({ email, password }),
         session: null,
       });
-      await completeLogin(result.accessToken, result.refreshToken, result.user?.email ?? email);
+      await completeLogin(result.accessToken, result.refreshToken, result.user?.email ?? email, result.expiresIn);
     } catch (loginError) {
       setError(readableAuthenticationError(loginError));
     } finally {
